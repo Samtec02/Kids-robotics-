@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Matrix Messenger</title>
+<style>
+:root{--pcb:#0e2b25;--pcb2:#15382f;--trace:#2f6b58;--led:#ff4a2e;--ledoff:#3a1d1a;--txt:#e6f2ec;--mut:#8fb5a6;--ok:#6fe3a5}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--pcb);color:var(--txt);font:16px/1.45 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px}
+h1{font-size:18px;margin:0;font-weight:650}
+#st{font-size:13px;color:var(--mut)} #st.on{color:var(--ok)}
+button,select,input,textarea{font:inherit;color:inherit}
+.btn{background:var(--led);color:#1a0a07;border:0;border-radius:10px;padding:10px 16px;font-weight:650}
+.btn.alt{background:var(--pcb2);color:var(--txt);border:1px solid var(--trace)}
+.screen{margin:0 16px;padding:12px;background:#12090a;border-radius:12px;border:2px solid var(--trace)}
+canvas{width:100%;display:block;image-rendering:pixelated}
+nav{display:flex;gap:6px;margin:16px 16px 0}
+nav button{flex:1;padding:10px;background:transparent;border:1px solid var(--trace);border-radius:10px;color:var(--mut)}
+nav button.on{background:var(--pcb2);color:var(--txt);border-color:var(--led)}
+section{display:none;padding:16px} section.on{display:block}
+textarea{width:100%;background:var(--pcb2);border:1px solid var(--trace);border-radius:10px;padding:12px;resize:none}
+label{display:block;margin:16px 0 6px;color:var(--mut);font-size:14px}
+input[type=range]{width:100%;accent-color:var(--led)}
+.row{display:flex;gap:8px;margin-top:12px} .row>*{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chip{background:var(--pcb2);border:1px solid var(--trace);border-radius:999px;padding:6px 12px;font-size:14px}
+.chip b{margin-left:8px;color:var(--mut);font-weight:400}
+.big{font-size:44px;font-variant-numeric:tabular-nums;text-align:center;margin:8px 0;letter-spacing:2px}
+dialog{background:var(--pcb2);color:var(--txt);border:1px solid var(--trace);border-radius:14px;width:min(92vw,380px)}
+dialog button.dev{display:block;width:100%;text-align:left;background:var(--pcb);border:1px solid var(--trace);border-radius:10px;padding:12px;margin:8px 0}
+dialog::backdrop{background:#000a}
+.note{font-size:13px;color:var(--mut);margin-top:10px}
+</style></head><body>
+<header><h1>Matrix Messenger</h1><div><span id="st">Not connected</span> <button class="btn alt" id="conn">Connect</button></div></header>
+<div class="screen"><canvas id="led" width="128" height="32"></canvas></div>
+<nav><button data-t="msg" class="on">Message</button><button data-t="clk">Clock</button><button data-t="set">Display</button></nav>
+
+<section id="msg" class="on">
+ <textarea id="txt" rows="3" maxlength="120" placeholder="Type a message for the display"></textarea>
+ <div class="row"><button class="btn" id="send">Send to display</button><button class="btn alt" id="save">Save as quick message</button></div>
+ <div class="chips" id="chips"></div>
+ <div class="row"><button class="btn alt" id="clear">Clear display</button></div>
+</section>
+
+<section id="clk">
+ <div class="big" id="phone">--:--:--</div>
+ <div class="row"><button class="btn" id="sync">Sync phone time &amp; show clock</button></div>
+ <label>Format</label>
+ <div class="row"><button class="btn alt" data-f="24">24-hour</button><button class="btn alt" data-f="12">12-hour</button></div>
+ <label>Set time manually</label>
+ <div class="row"><input type="time" step="1" id="mt" style="background:var(--pcb2);border:1px solid var(--trace);border-radius:10px;padding:10px"><button class="btn alt" id="setm">Set</button></div>
+</section>
+
+<section id="set">
+ <label>Brightness: <span id="bv">8</span></label><input type="range" id="bri" min="0" max="15" value="8">
+ <label>Scroll speed: <span id="sv">5</span></label><input type="range" id="spd" min="1" max="10" value="5">
+ <p class="note">Settings apply instantly. The device keeps showing your last message until you send a new one or switch to the clock.</p>
+</section>
+
+<dialog id="dlg"><b>Choose your HC-05 / HC-06</b><div id="devs"></div><div class="row"><button class="btn alt" id="dx">Cancel</button></div>
+<p class="note">Pair the module first in Android Bluetooth settings (PIN 1234 or 0000).</p></dialog>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+let connected=false, mode="msg", fmt="24";
+const hw=window.AndroidBT; // provided by the Android wrapper
+function status(on,name){connected=on;$("#st").textContent=on?"Connected: "+(name||""):"Not connected";$("#st").className=on?"on":"";$("#conn").textContent=on?"Disconnect":"Connect"}
+window.onBtStatus=(on,name)=>status(on,name);
+function tx(line){ if(hw&&connected){hw.send(line+"\n");return true} if(!hw){return true} toast("Connect to your device first");return false }
+function toast(m){$("#st").textContent=m;setTimeout(()=>status(connected,""),1800)}
+
+// LED preview
+const cv=$("#led"),cx=cv.getContext("2d"),off=document.createElement("canvas"),ox=off.getContext("2d");
+const W=32,H=8,S=4; let showText="HELLO",x=W,speed=5,bright=8,last=0;
+cv.width=W*S;cv.height=H*S;
+function col(){const a=.25+bright/15*.75;return `rgba(255,74,46,${a})`}
+function bitmap(t){ox.font="bold 9px monospace";const w=Math.ceil(ox.measureText(t).width)+2;off.width=w;off.height=H;ox.font="bold 9px monospace";ox.fillStyle="#000";ox.fillRect(0,0,w,H);ox.fillStyle="#fff";ox.textBaseline="top";ox.fillText(t,1,-1);return ox.getImageData(0,0,w,H)}
+let bmp=bitmap(showText);
+function frame(ts){
+ if(ts-last>260-speed*24){last=ts;
+  if(mode==="msg"){x--; if(x<-bmp.width)x=W}}
+ cx.clearRect(0,0,cv.width,cv.height);
+ let clock=null; if(mode==="clk"){const d=new Date();let h=d.getHours();if(fmt==="12"){h=h%12||12}clock=String(h).padStart(2,"0")+(d.getSeconds()%2?" ":":")+String(d.getMinutes()).padStart(2,"0");if(clock!==showText){showText=clock;bmp=bitmap(clock);x=Math.max(0,Math.floor((W-bmp.width)/2))}}
+ for(let r=0;r<H;r++)for(let c=0;c<W;c++){const sx=c-x;let on=false;if(sx>=0&&sx<bmp.width)on=bmp.data[(r*bmp.width+sx)*4]>110;
+  cx.fillStyle=on?col():"#3a1d1a";cx.beginPath();cx.arc(c*S+S/2,r*S+S/2,S/2-.4,0,7);cx.fill()}
+ requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+function preview(t){showText=t;bmp=bitmap(t);x=W}
+
+// tabs
+$$("nav button").forEach(b=>b.onclick=()=>{$$("nav button,section").forEach(e=>e.classList.remove("on"));b.classList.add("on");$("#"+b.dataset.t).classList.add("on")});
+
+// connect
+$("#conn").onclick=()=>{
+ if(!hw){alert("Bluetooth works only inside the Android app. Preview mode is on.");status(true,"Preview");return}
+ if(connected){hw.disconnect();status(false);return}
+ const list=JSON.parse(hw.getPairedDevices());$("#devs").innerHTML="";
+ if(!list.length)$("#devs").innerHTML='<p class="note">No paired devices. Pair your HC-05 in phone settings first.</p>';
+ list.forEach(d=>{const b=document.createElement("button");b.className="dev";b.textContent=d.name+"  ("+d.mac+")";b.onclick=()=>{$("#dlg").close();hw.connect(d.mac)};$("#devs").append(b)});
+ $("#dlg").showModal()};
+$("#dx").onclick=()=>$("#dlg").close();
+
+// message
+$("#send").onclick=()=>{const t=$("#txt").value.trim();if(!t)return;if(tx("MSG:"+t.replace(/[\r\n]+/g," "))){mode="msg";preview(t)}};
+$("#clear").onclick=()=>{if(tx("CLR")){mode="msg";preview("")}};
+let quick=[];try{quick=JSON.parse(localStorage.getItem("q")||"[]")}catch(e){}
+if(!quick.length)quick=["Welcome","Meeting in progress","Back in 5 minutes"];
+function saveQ(){try{localStorage.setItem("q",JSON.stringify(quick))}catch(e){}}
+function chips(){$("#chips").innerHTML="";quick.forEach((q,i)=>{const c=document.createElement("span");c.className="chip";c.textContent=q;c.onclick=()=>{$("#txt").value=q};const d=document.createElement("b");d.textContent="×";d.onclick=e=>{e.stopPropagation();quick.splice(i,1);saveQ();chips()};c.append(d);$("#chips").append(c)})}
+$("#save").onclick=()=>{const t=$("#txt").value.trim();if(t&&!quick.includes(t)){quick.push(t);saveQ();chips()}};chips();
+
+// clock
+setInterval(()=>{$("#phone").textContent=new Date().toTimeString().slice(0,8)},500);
+const p2=n=>String(n).padStart(2,"0");
+function sendTime(h,m,s){tx(`TIME:${p2(h)}:${p2(m)}:${p2(s)}`);tx("FMT:"+fmt);tx("MODE:CLK");mode="clk"}
+$("#sync").onclick=()=>{const d=new Date();sendTime(d.getHours(),d.getMinutes(),d.getSeconds())};
+$("#setm").onclick=()=>{const v=$("#mt").value;if(!v)return;const [h,m,s]=v.split(":").map(Number);sendTime(h,m,s||0)};
+$$("[data-f]").forEach(b=>b.onclick=()=>{fmt=b.dataset.f;tx("FMT:"+fmt);toast(fmt+"-hour set")});
+
+// display settings
+$("#bri").oninput=e=>{bright=+e.target.value;$("#bv").textContent=bright;tx("BRI:"+bright)};
+$("#spd").oninput=e=>{speed=+e.target.value;$("#sv").textContent=speed;tx("SPD:"+speed)};
+</script></body></html>
